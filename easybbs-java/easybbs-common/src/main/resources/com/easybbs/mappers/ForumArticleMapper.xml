@@ -186,14 +186,17 @@
                 <![CDATA[ and  last_update_time< date_sub(str_to_date(#{query.lastUpdateTimeEnd},'%Y-%m-%d'),interval -1 day) ]]>
             </if>
 
+            <!-- 优化: 使用EXISTS替代IN子查询，提升性能 -->
             <if test="query.commentUserId!=null and query.commentUserId!=''">
-                and article_id in(select article_id from forum_comment where user_id = #{query.commentUserId})
+                <![CDATA[ and exists (select 1 from forum_comment c where c.article_id = forum_article.article_id and c.user_id = #{query.commentUserId} and c.status = 1) ]]>
                 and status = 1
             </if>
 
+            <!-- 优化: 使用EXISTS替代IN子查询，提升性能 -->
             <if test="query.likeUserId!=null and query.likeUserId!=''">
-                and article_id in(select object_id from like_record where user_id = #{query.likeUserId} and op_type=0)
+                <![CDATA[ and exists (select 1 from like_record l where l.object_id = forum_article.article_id and l.user_id = #{query.likeUserId} and l.op_type = 0) ]]>
             </if>
+
             <!-- 查询待审核 -->
             <if test="query.currentUserId!=null">
                 and (status = 1 or (status = 0 and user_id = #{query.currentUserId}))

@@ -61,6 +61,7 @@ com\easybbs\entity\query\UserMessageQuery.class
 com\easybbs\entity\po\ForumBoard.class
 com\easybbs\service\ForumArticleAttachmentService.class
 com\easybbs\utils\DateUtil.class
+com\easybbs\entity\config\RedisConfig.class
 com\easybbs\mappers\EmailCodeMapper.class
 com\easybbs\entity\query\FileInfoQuery.class
 com\easybbs\entity\config\AppConfig.class
@@ -78,6 +79,7 @@ com\easybbs\service\LikeRecordService.class
 com\easybbs\entity\query\UserInfoQuery.class
 com\easybbs\utils\ProcessUtils$PrintStream.class
 com\easybbs\entity\enums\MessageStatusEnum.class
+com\easybbs\utils\RedisService.class
 com\easybbs\entity\enums\AttachmentFileTypeEnum.class
 com\easybbs\entity\enums\UserOperFrequencyTypeEnum.class
 com\easybbs\entity\dto\SessionWebUserDto.class

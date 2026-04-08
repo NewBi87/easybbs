@@ -22,6 +22,7 @@ import com.easybbs.service.UserInfoService;
 import com.easybbs.service.UserMessageService;
 import com.easybbs.utils.FileUtils;
 import com.easybbs.utils.ImageUtils;
+import com.easybbs.utils.RedisService;
 import com.easybbs.utils.StringTools;
 import com.easybbs.utils.SysCacheUtils;
 import org.slf4j.Logger;
@@ -72,6 +73,9 @@ public class ForumArticleServiceImpl implements ForumArticleService {
     @Lazy
     @Resource
     private ForumArticleServiceImpl forumArticleService;
+
+    @Resource
+    private RedisService redisService;
 
     /**
      * 根据条件查询列表
@@ -136,10 +140,31 @@ public class ForumArticleServiceImpl implements ForumArticleService {
 
     /**
      * 根据ArticleId获取对象
+     * 缓存策略：先从Redis查询，缓存命中则直接返回；未命中则查询数据库并写入Redis
      */
     @Override
     public ForumArticle getForumArticleByArticleId(String articleId) {
-        return this.forumArticleMapper.selectByArticleId(articleId);
+        // 构造缓存Key
+        String cacheKey = RedisService.buildArticleDetailKey(articleId);
+
+        // 1. 先查询Redis缓存
+        ForumArticle cachedArticle = redisService.get(cacheKey);
+        if (cachedArticle != null) {
+            logger.debug("Article cache hit, articleId: {}", articleId);
+            return cachedArticle;
+        }
+
+        // 2. 缓存未命中，查询数据库
+        logger.debug("Article cache miss, querying database, articleId: {}", articleId);
+        ForumArticle article = this.forumArticleMapper.selectByArticleId(articleId);
+
+        // 3. 将查询结果写入Redis缓存，设置20分钟过期时间
+        if (article != null) {
+            redisService.setex(cacheKey, article, RedisService.ARTICLE_DETAIL_EXPIRE);
+            logger.debug("Article cached successfully, articleId: {}, expire: {} seconds", articleId, RedisService.ARTICLE_DETAIL_EXPIRE);
+        }
+
+        return article;
     }
 
     /**
@@ -207,6 +232,9 @@ public class ForumArticleServiceImpl implements ForumArticleService {
         }
 
         this.forumArticleMapper.insert(article);
+
+        // 发布成功后清除热门帖子缓存（因为列表可能发生变化）
+        clearHotArticleCache();
 
         //增加积分
         Integer postIntegral = SysCacheUtils.getSysSetting().getPostSetting().getPostIntegral();
@@ -286,6 +314,9 @@ public class ForumArticleServiceImpl implements ForumArticleService {
         }
 
         this.forumArticleMapper.updateByArticleId(article, article.getArticleId());
+
+        // 更新成功后清除相关缓存
+        clearArticleCache(article.getArticleId());
     }
 
     private void checkArticle(Boolean isAdmin, ForumArticle article) {
@@ -394,6 +425,9 @@ public class ForumArticleServiceImpl implements ForumArticleService {
         updateInfo.setStatus(ArticleStatusEnum.DEL.getStatus());
         forumArticleMapper.updateByArticleId(updateInfo, articleId);
 
+        // 删除成功后清除相关缓存
+        clearArticleCache(articleId);
+
         Integer integral = SysCacheUtils.getSysSetting().getPostSetting().getPostIntegral();
         if (integral > 0 && ArticleStatusEnum.AUDIT.getStatus().equals(article.getStatus())) {
             userInfoService.updateUserIntegral(article.getUserId(), UserIntegralOperTypeEnum.DEL_ARTICLE, UserIntegralChangeTypeEnum.REDUCE.getChangeType(),
@@ -426,10 +460,40 @@ public class ForumArticleServiceImpl implements ForumArticleService {
         updateInfo.setStatus(ArticleStatusEnum.AUDIT.getStatus());
         forumArticleMapper.updateByArticleId(updateInfo, articleId);
 
+        // 审核成功后清除相关缓存
+        clearArticleCache(articleId);
+
         Integer integral = SysCacheUtils.getSysSetting().getPostSetting().getPostIntegral();
         if (integral > 0) {
             userInfoService.updateUserIntegral(article.getUserId(), UserIntegralOperTypeEnum.POST_ARTICLE, UserIntegralChangeTypeEnum.ADD.getChangeType(),
                     integral);
         }
+    }
+
+    // ==================== Redis缓存相关方法 ====================
+
+    /**
+     * 清除文章相关缓存
+     * 清除内容：文章详情缓存、热门文章列表缓存
+     *
+     * @param articleId 文章ID
+     */
+    private void clearArticleCache(String articleId) {
+        // 清除文章详情缓存
+        String detailCacheKey = RedisService.buildArticleDetailKey(articleId);
+        redisService.delete(detailCacheKey);
+        logger.debug("Article detail cache cleared, articleId: {}", articleId);
+
+        // 清除热门文章列表缓存
+        clearHotArticleCache();
+    }
+
+    /**
+     * 清除热门文章列表缓存
+     * 因为热门文章列表可能受多篇文章影响，所以任何文章变更都需要清除
+     */
+    private void clearHotArticleCache() {
+        redisService.delete(RedisService.ARTICLE_HOT_LIST_KEY);
+        logger.debug("Hot article list cache cleared");
     }
 }

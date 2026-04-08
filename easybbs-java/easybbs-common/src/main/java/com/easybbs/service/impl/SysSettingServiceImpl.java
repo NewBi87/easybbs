@@ -122,19 +122,48 @@ public class SysSettingServiceImpl implements SysSettingService {
     @Override
     public void saveSetting(SysSettingDto sysSettingDto) {
         try {
-            Class classz = SysSettingDto.class;
             for (SysSettingCodeEnum codeEnum : SysSettingCodeEnum.values()) {
-                PropertyDescriptor pd = new PropertyDescriptor(codeEnum.getPropName(), classz);
-                Method method = pd.getReadMethod();
-                Object obj = method.invoke(sysSettingDto);
-                SysSetting setting = new SysSetting();
-                setting.setCode(codeEnum.getCode());
-                setting.setJsonContent(JsonUtils.convertObj2Json(obj));
-                this.sysSettingMapper.insertOrUpdate(setting);
+                // 使用传统反射方法获取属性值，避免使用PropertyDescriptor
+                String propName = codeEnum.getPropName();
+                Method method = getReadMethodByName(sysSettingDto.getClass(), propName);
+                if (method != null) {
+                    Object obj = method.invoke(sysSettingDto);
+                    SysSetting setting = new SysSetting();
+                    setting.setCode(codeEnum.getCode());
+                    setting.setJsonContent(JsonUtils.convertObj2Json(obj));
+                    this.sysSettingMapper.insertOrUpdate(setting);
+                }
             }
         } catch (Exception e) {
             logger.error("保存设置失败", e);
             throw new BusinessException("保存设置失败");
+        }
+    }
+    
+    /**
+     * 获取指定属性名的getter方法
+     * @param clazz 类对象
+     * @param propName 属性名
+     * @return getter方法
+     */
+    private Method getReadMethodByName(Class<?> clazz, String propName) {
+        if (clazz == null || StringTools.isEmpty(propName)) {
+            return null;
+        }
+        
+        // 构建getter方法名
+        String methodName = "get" + propName.substring(0, 1).toUpperCase() + propName.substring(1);
+        
+        try {
+            return clazz.getMethod(methodName);
+        } catch (NoSuchMethodException e) {
+            // 如果没有找到getXxx方法，尝试isXxx方法（布尔类型）
+            methodName = "is" + propName.substring(0, 1).toUpperCase() + propName.substring(1);
+            try {
+                return clazz.getMethod(methodName);
+            } catch (NoSuchMethodException ex) {
+                return null;
+            }
         }
     }
 
@@ -143,7 +172,6 @@ public class SysSettingServiceImpl implements SysSettingService {
         try {
             SysSettingDto sysSettingDto = new SysSettingDto();
             List<SysSetting> list = this.sysSettingMapper.selectList(new SysSettingQuery());
-            Class classz = SysSettingDto.class;
             for (SysSetting setting : list) {
                 String jsonContent = setting.getJsonContent();
                 if (StringTools.isEmpty(jsonContent)) {
@@ -151,16 +179,48 @@ public class SysSettingServiceImpl implements SysSettingService {
                 }
                 String code = setting.getCode();
                 SysSettingCodeEnum codeEnum = SysSettingCodeEnum.getByCode(code);
-                PropertyDescriptor pd = new PropertyDescriptor(codeEnum.getPropName(), classz);
-                Method method = pd.getWriteMethod();
-                Class subClassZ = Class.forName(codeEnum.getClassZ());
-                method.invoke(sysSettingDto, JsonUtils.convertJson2Obj(setting.getJsonContent(), subClassZ));
+                String propName = codeEnum.getPropName();
+                
+                // 使用自定义方法获取setter方法，避免使用PropertyDescriptor
+                Method method = getWriteMethodByName(sysSettingDto.getClass(), propName);
+                if (method != null) {
+                    Class subClassZ = Class.forName(codeEnum.getClassZ());
+                    method.invoke(sysSettingDto, JsonUtils.convertJson2Obj(setting.getJsonContent(), subClassZ));
+                }
             }
             SysCacheUtils.refresh(sysSettingDto);
             return sysSettingDto;
         } catch (Exception e) {
             logger.error("刷新缓存失败", e);
             throw new BusinessException("刷新缓存失败");
+        }
+    }
+    
+    /**
+     * 获取指定属性名的setter方法
+     * @param clazz 类对象
+     * @param propName 属性名
+     * @return setter方法
+     */
+    private Method getWriteMethodByName(Class<?> clazz, String propName) {
+        if (clazz == null || StringTools.isEmpty(propName)) {
+            return null;
+        }
+        
+        // 构建setter方法名
+        String methodName = "set" + propName.substring(0, 1).toUpperCase() + propName.substring(1);
+        
+        try {
+            // 获取所有方法，找到匹配的setter方法
+            for (Method method : clazz.getMethods()) {
+                if (method.getName().equals(methodName) && method.getParameterCount() == 1) {
+                    return method;
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            logger.error("获取setter方法失败: " + propName, e);
+            return null;
         }
     }
 }

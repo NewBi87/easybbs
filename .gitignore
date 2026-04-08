@@ -1,0 +1,11 @@
+target/
+*.jar
+*.class
+
+node_modules/
+package-lock.json
+
+.vscode/
+logs/
+file/
+*.md

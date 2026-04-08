@@ -17,6 +17,7 @@ import com.easybbs.service.ForumCommentService;
 import com.easybbs.service.UserInfoService;
 import com.easybbs.service.UserMessageService;
 import com.easybbs.utils.FileUtils;
+import com.easybbs.utils.RedisService;
 import com.easybbs.utils.StringTools;
 import com.easybbs.utils.SysCacheUtils;
 import org.springframework.context.annotation.Lazy;
@@ -54,14 +55,50 @@ public class ForumCommentServiceImpl implements ForumCommentService {
     private UserMessageService userMessageService;
 
     @Resource
+    private RedisService redisService;
+
+    @Resource
     @Lazy
     private ForumCommentServiceImpl forumCommentService;
 
     /**
      * 根据条件查询列表
+     * 缓存策略：对于文章评论列表，先从Redis查询，缓存命中则直接返回；未命中则查询数据库并写入Redis
      */
     @Override
     public List<ForumComment> findListByParam(ForumCommentQuery param) {
+        List<ForumComment> list;
+
+        // 只有查询单篇文章的评论时才使用缓存（通过articleId判断）
+        if (param.getArticleId() != null && param.getLoadChildren() != null && param.getLoadChildren()
+                && param.getStatus() != null && param.getStatus().equals(CommentStatusEnum.AUDIT.getStatus())
+                && !param.getOnlyQueryChildren()) {
+            // 构造缓存Key
+            String cacheKey = RedisService.buildCommentListKey(param.getArticleId());
+
+            // 1. 先查询Redis缓存
+            list = redisService.get(cacheKey);
+            if (list != null) {
+                return list;
+            }
+
+            // 2. 缓存未命中，查询数据库
+            list = queryCommentsFromDb(param);
+
+            // 3. 将查询结果写入Redis缓存，设置2分钟过期时间
+            redisService.setex(cacheKey, list, RedisService.COMMENT_LIST_EXPIRE);
+
+            return list;
+        }
+
+        // 其他情况直接查询数据库
+        return queryCommentsFromDb(param);
+    }
+
+    /**
+     * 从数据库查询评论列表
+     */
+    private List<ForumComment> queryCommentsFromDb(ForumCommentQuery param) {
         List<ForumComment> list = this.forumCommentMapper.selectList(param);
         //获取二级评论
         if (param.getLoadChildren() != null && param.getLoadChildren()) {
@@ -78,7 +115,6 @@ public class ForumCommentServiceImpl implements ForumCommentService {
                 item.setChildren(tempMap.get(item.getCommentId()));
             });
         }
-
         return list;
     }
 
@@ -201,6 +237,9 @@ public class ForumCommentServiceImpl implements ForumCommentService {
 
         updateCommentInfo(comment, forumArticle, pComment);
 
+        // 评论成功后清除该文章的评论列表缓存
+        clearCommentCache(comment.getArticleId());
+
     }
 
     public void updateCommentInfo(ForumComment comment, ForumArticle forumArticle, ForumComment pComment) {
@@ -268,6 +307,9 @@ public class ForumCommentServiceImpl implements ForumCommentService {
         ForumComment updateInfo = new ForumComment();
         updateInfo.setTopType(topType);
         forumCommentMapper.updateByCommentId(updateInfo, forumComment.getCommentId());
+
+        // 评论置顶成功后清除该文章的评论列表缓存
+        clearCommentCache(forumComment.getArticleId());
     }
 
     @Override
@@ -288,6 +330,9 @@ public class ForumCommentServiceImpl implements ForumCommentService {
         ForumComment forumComment = new ForumComment();
         forumComment.setStatus(CommentStatusEnum.DEL.getStatus());
         forumCommentMapper.updateByCommentId(forumComment, commentId);
+
+        // 删除成功后清除该文章的评论列表缓存
+        clearCommentCache(comment.getArticleId());
 
         //删除已经审核的文章，更新文章数量
         if (CommentStatusEnum.AUDIT.getStatus().equals(comment.getStatus())) {
@@ -332,5 +377,20 @@ public class ForumCommentServiceImpl implements ForumCommentService {
         }
         //更新评论相关信息
         updateCommentInfo(comment, forumArticle, pComment);
+
+        // 审核成功后清除该文章的评论列表缓存
+        clearCommentCache(comment.getArticleId());
+    }
+
+    // ==================== Redis缓存相关方法 ====================
+
+    /**
+     * 清除文章评论列表缓存
+     *
+     * @param articleId 文章ID
+     */
+    private void clearCommentCache(String articleId) {
+        String cacheKey = RedisService.buildCommentListKey(articleId);
+        redisService.delete(cacheKey);
     }
 }
